@@ -1,208 +1,198 @@
-use crate::chest::Chest;
-use crate::draw::{Block, CHUNK_HEIGHT, CHUNK_WIDTH};
-use crate::generator::WorldContent;
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, read};
-use std::cmp::{max, min};
-use std::io;
+use crate::generator::{Block, CHESTS, STAGES, WIDTH, WorldContent};
+use crossterm::event::KeyCode;
 
+#[derive(Default)]
 pub struct Player {
-    x: i32,
-    y: i32,
-    is_grounded: bool,
-    is_paused: bool,
-    treasure_claimed: u32,
+    pub x: usize,
+    pub y: usize,
+    pub gold: u64,
+    pub gems: usize,
+    pub opened: usize,
+    pub jumps: u64,
 }
 
-enum Direction {
-    Up,
-    Down,
-    Left,
-    Right,
-}
-impl Default for Player {
-    fn default() -> Self {
-        Self {
-            x: 0,
-            y: 0,
-            is_grounded: false,
-            is_paused: false,
-            treasure_claimed: 0,
-        }
-    }
-}
-
-impl Player {
-    fn clamp(&mut self) {
-        self.x = self.x.clamp(0, CHUNK_WIDTH as i32 - 1);
-        self.y = self.y.clamp(0, CHUNK_HEIGHT as i32 - 1);
+impl WorldContent {
+    pub fn won(&self) -> bool {
+        self.player.opened == CHESTS && self.player.gems >= self.stage
     }
 
-    pub fn set_position(&mut self, x: i32, y: i32) {
-        self.x = x.clamp(0, CHUNK_WIDTH as i32 - 1);
-        self.y = y.clamp(0, CHUNK_HEIGHT as i32 - 1);
+    fn clear(&self, x: usize, y: usize) -> bool {
+        matches!(self.state[y][x], Block::Air | Block::Chest(_) | Block::Gem)
     }
 
-    fn shift_x_by(&mut self, amount: i32) {
-        self.x += amount;
-        self.clamp();
-    }
-
-    fn shift_y_by(&mut self, amount: i32) {
-        self.y += amount;
-        self.clamp();
-    }
-
-    pub fn get_x(&self) -> i32 {
-        self.x
-    }
-
-    pub fn get_y(&self) -> i32 {
-        self.y
-    }
-
-    fn get_shift(&self, direction: Direction) -> usize {
-        match direction {
-            Direction::Up => max(self.y - 1, 0) as usize,
-            Direction::Down => min((self.y + 1), CHUNK_HEIGHT as i32 - 1) as usize,
-            Direction::Left => max(self.x - 1, 0) as usize,
-            Direction::Right => min((self.x + 1), CHUNK_WIDTH as i32 - 1) as usize,
+    fn collect_gem(&mut self) {
+        let tile = &mut self.state[self.player.y][self.player.x];
+        if *tile == Block::Gem {
+            *tile = Block::Air;
+            self.player.gems += 1;
+            self.player.gold += 25;
         }
     }
 
-    pub fn claim_treasure(&mut self) {
-        self.treasure_claimed += 1;
+    pub fn fall(&mut self) -> bool {
+        if self.paused || self.won() || !self.clear(self.player.x, self.player.y + 1) {
+            return false;
+        }
+        self.player.y += 1;
+        self.collect_gem();
+        true
     }
 
-    // checking for collisions
-
-    pub fn is_clear(&self, direction: Direction, game_state: &WorldContent) -> bool {
-        match direction {
-            Direction::Up => {
-                game_state.state[self.get_shift(Direction::Up)][self.get_x() as usize] == Block::Air
-            }
-            Direction::Down => {
-                game_state.state[self.get_shift(Direction::Down)][self.get_x() as usize]
-                    == Block::Air
-            }
-            Direction::Left => {
-                game_state.state[self.get_y() as usize][self.get_shift(Direction::Left)]
-                    == Block::Air
-            }
-            Direction::Right => {
-                game_state.state[self.get_y() as usize][self.get_shift(Direction::Right)]
-                    == Block::Air
+    pub fn nearby_chest(&self) -> Option<(usize, usize)> {
+        let Player { x, y, .. } = self.player;
+        for row in y.saturating_sub(1)..=y + 1 {
+            for col in x.saturating_sub(1)..=(x + 1).min(WIDTH - 1) {
+                if matches!(self.state[row][col], Block::Chest(_)) {
+                    return Some((col, row));
+                }
             }
         }
+        None
     }
 
-    // moving functionality
-
-    pub fn mv(&mut self, direction: Direction) {
-        match direction {
-            Direction::Up => self.shift_y_by(-1),
-            Direction::Down => self.shift_y_by(1),
-            Direction::Left => self.shift_x_by(-1),
-            Direction::Right => self.shift_x_by(1),
-        }
-    }
-
-    pub fn is_paused(&self) -> bool {
-        self.is_paused
-    }
-
-    pub fn set_ground(&mut self, value: bool) {
-        self.is_grounded = value;
-    }
-
-    // on ground check
-
-    pub fn is_grounded(&self, game_state: &WorldContent) -> bool {
-        game_state.state[self.get_shift(Direction::Down)][self.get_shift(Direction::Left)]
-            != Block::Air
-            || game_state.state[self.get_shift(Direction::Down)][self.get_x() as usize]
-                != Block::Air
-            || game_state.state[self.get_shift(Direction::Down)][self.get_shift(Direction::Right)]
-                != Block::Air
-    }
-}
-
-pub fn move_player(game_state: &mut WorldContent) -> io::Result<bool> {
-    if let Event::Key(KeyEvent { code, kind, .. }) = read()? {
-        if kind != KeyEventKind::Press {
-            return Ok(true);
-        }
-
-        if game_state.player.is_grounded(&game_state) {
-            game_state.player.set_ground(true);
-        } else {
-            game_state.player.set_ground(false);
-        }
-
-        if game_state.player.is_paused() {
-            match code {
-                KeyCode::Char('p') => {
-                    game_state.player.is_paused = false;
-                    return Ok(true);
-                }
-                KeyCode::Esc => {
-                    game_state.player.is_paused = false;
-                    return Ok(true);
-                }
-                _ => return Ok(true),
+    pub fn input(&mut self, key: KeyCode) {
+        let Player { x, y, .. } = self.player;
+        match key {
+            KeyCode::Char('r') => *self = Self::level(self.seed, self.stage, self.bank),
+            KeyCode::Enter if self.won() && self.stage + 1 < STAGES.len() => {
+                *self = Self::level(self.seed, self.stage + 1, self.bank + self.player.gold);
             }
-        }
-
-        match code {
-            KeyCode::Char('d') | KeyCode::Right => {
-                if game_state.player.is_clear(Direction::Right, game_state) {
-                    game_state.player.mv(Direction::Right);
-                }
-
-                if game_state.player.is_grounded == false {
-                    game_state.player.mv(Direction::Down);
-                }
+            KeyCode::Char('n') if self.won() => *self = Self::new(rand::random()),
+            _ if self.won() => (),
+            KeyCode::Esc | KeyCode::Char('p') => self.paused = !self.paused,
+            _ if self.paused => (),
+            KeyCode::Left | KeyCode::Char('a') if x > 0 && self.clear(x - 1, y) => {
+                self.player.x -= 1
             }
-            KeyCode::Char('a') | KeyCode::Left => {
-                if game_state.player.is_clear(Direction::Left, game_state) {
-                    game_state.player.mv(Direction::Left);
-                }
-
-                if game_state.player.is_grounded == false {
-                    game_state.player.mv(Direction::Down);
-                }
+            KeyCode::Right | KeyCode::Char('d') if x + 1 < WIDTH && self.clear(x + 1, y) => {
+                self.player.x += 1
             }
-            KeyCode::Char(' ') | KeyCode::Up => {
-                if game_state.player.is_grounded == true {
-                    if game_state.player.is_clear(Direction::Up, game_state) {
-                        game_state.player.mv(Direction::Up);
-                    }
-                }
+            KeyCode::Up | KeyCode::Char(' ') if !self.clear(x, y + 1) => {
+                self.player.y = y.saturating_sub(2);
+                self.player.jumps += 1;
             }
             KeyCode::Char('e') => {
-                let mut chest = Chest::default();
-
-                if game_state.state[game_state.player.get_y() as usize]
-                    [(game_state.player.get_shift(Direction::Right)) as usize]
-                    == Block::Chest
-                    || game_state.state[game_state.player.get_y() as usize]
-                        [(game_state.player.get_shift(Direction::Left)) as usize]
-                        == Block::Chest
-                        && chest.opened == false
+                if let Some((col, row)) = self.nearby_chest()
+                    && let Block::Chest(gold) = self.state[row][col]
                 {
-                    chest.open();
-                    game_state.player.claim_treasure();
-                    game_state.state[chest.y as usize][chest.x as usize] = Block::Air;
+                    self.player.gold += gold;
+                    self.player.opened += 1;
+                    self.state[row][col] = Block::Air;
                 }
             }
-
-            KeyCode::Char('q') => {
-                return Ok(false);
-            }
-            KeyCode::Char('p') => game_state.player.is_paused = true,
-            KeyCode::Esc => game_state.player.is_paused = true,
-            _ => {}
+            _ => (),
         }
+        self.collect_gem();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use KeyCode::*;
+
+    #[test]
+    fn uphill_requires_jump_and_pause_freezes_flight() {
+        let mut game = WorldContent::new(0);
+        game.input(Right);
+        assert_eq!((game.player.x, game.player.y), (9, 7));
+        game.input(Up);
+        game.input(Up);
+        assert_eq!(game.player.jumps, 1);
+        game.input(Esc);
+        game.input(Left);
+        assert!(!game.fall());
+        assert_eq!((game.player.x, game.player.y), (9, 5));
+        game.input(Char('p'));
+        game.input(Right);
+        assert!(game.fall());
+        assert!(!game.fall());
+        assert_eq!((game.player.x, game.player.y), (10, 6));
     }
 
-    Ok(true)
+    #[test]
+    fn loot_only_once_and_restore_on_retry() {
+        let mut game = WorldContent::new(10);
+        let original = game.state;
+        game.input(Char('e'));
+        assert_eq!(game.player.gold, 0);
+        game.input(Left);
+        game.input(Char('e'));
+        let gold = game.player.gold;
+        assert!((10..=50).contains(&gold));
+        assert_eq!(game.state[7][7], Block::Air);
+        game.input(Char('e'));
+        assert_eq!(game.player.gold, gold);
+        game.input(Char('r'));
+        assert_eq!(game.state, original);
+        assert_eq!((game.player.gold, game.player.opened), (0, 0));
+    }
+
+    #[test]
+    fn gem_pays_once_and_retry_keeps_only_banked_gold() {
+        let mut game = WorldContent::level(9, 1, 91);
+        let original = game.state;
+        game.input(Right);
+        assert_eq!(game.player.gems, 0);
+        for _ in 0..2 {
+            game.input(Up);
+            while game.fall() {}
+            assert_eq!((game.player.gems, game.player.gold), (1, 25));
+        }
+        game.input(Char('r'));
+        assert_eq!((game.stage, game.bank), (1, 91));
+        assert_eq!((game.player.gems, game.player.gold), (0, 0));
+        assert_eq!(game.state, original);
+    }
+
+    #[test]
+    fn last_gem_can_finish_dawn_after_all_chests() {
+        let mut game = WorldContent::level(8, 2, 100);
+        game.player.opened = CHESTS;
+        game.player.gems = 1;
+        assert!(!game.won());
+        game.input(Right);
+        game.input(Up);
+        assert!(game.won());
+        game.input(Enter);
+        assert_eq!(game.stage, 2);
+        assert!(!game.fall());
+        game.input(Char('n'));
+        assert_eq!((game.stage, game.bank, game.player.gold), (0, 0, 0));
+    }
+
+    #[test]
+    fn can_finish_generated_expeditions_using_only_game_controls() {
+        for seed in (0..512).chain([u64::MAX]) {
+            let mut game = WorldContent::new(seed);
+            let mut bank = 0;
+            for stage in 0..3 {
+                game.input(Enter);
+                assert_eq!((game.stage, game.bank, game.seed), (stage, bank, seed));
+                assert_eq!(
+                    (game.player.gems, game.player.opened, game.player.gold),
+                    (0, 0, 0)
+                );
+                for key in [Left, Right] {
+                    for _ in 0..WIDTH {
+                        game.input(Up);
+                        game.input(key);
+                        while game.fall() {}
+                        game.input(Char('e'));
+                    }
+                }
+                assert!(game.won(), "seed {seed}, stage {stage}");
+                assert!(game.player.gems >= stage);
+                assert!(
+                    !game
+                        .state
+                        .iter()
+                        .flatten()
+                        .any(|b| matches!(b, Block::Chest(_)))
+                );
+                bank += game.player.gold;
+                game.input(Enter);
+            }
+        }
+    }
 }

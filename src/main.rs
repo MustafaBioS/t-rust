@@ -1,41 +1,79 @@
-mod chest;
 mod draw;
 mod generator;
-pub mod menu;
+mod menu;
 mod player;
 
-use crate::generator::WorldContent;
-use crate::menu::menu;
-use crate::player::move_player;
-use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
-use crossterm::{cursor, execute, terminal::SetSize};
-use draw::display_view;
-use std::io;
-use std::io::stdout;
+use crossterm::{
+    cursor,
+    event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
+    execute, terminal,
+};
+use generator::WorldContent;
+use std::{
+    io::{self, stdout},
+    time::{Duration, Instant},
+};
+
+struct Terminal;
+
+impl Drop for Terminal {
+    fn drop(&mut self) {
+        let _ = execute!(stdout(), terminal::LeaveAlternateScreen, cursor::Show);
+        let _ = terminal::disable_raw_mode();
+    }
+}
 
 fn main() -> io::Result<()> {
-    menu();
-    let mut game_state = WorldContent::default();
-    game_state.initialize_state();
-    game_state.player.set_position(5, 0);
+    let Some(seed) = menu::menu()? else {
+        return Ok(());
+    };
+    let mut game = WorldContent::new(seed);
+    terminal::enable_raw_mode()?;
+    let _terminal = Terminal;
+    execute!(stdout(), terminal::EnterAlternateScreen, cursor::Hide)?;
 
-    execute!(stdout(), SetSize(145, 40))?;
-    execute!(stdout(), cursor::Hide)?;
-    enable_raw_mode()?;
-
+    let tick = Duration::from_millis(220);
+    let mut next = Instant::now() + tick;
+    let mut redraw = true;
+    let mut size = terminal::size()?;
     loop {
-        display_view(
-            &game_state.state,
-            &game_state.player,
-            &mut game_state.texture_map,
-            &game_state.seed,
-        );
-        if !move_player(&mut game_state)? {
-            break;
+        let fits = size.0 >= 73 && size.1 >= 23;
+        if redraw {
+            draw::display_view(&game, fits)?;
+            redraw = false;
+        }
+        if event::poll(next.saturating_duration_since(Instant::now()))? {
+            match event::read()? {
+                Event::Resize(w, h) => {
+                    size = (w, h);
+                    redraw = true;
+                }
+                Event::Key(key) if key.kind != KeyEventKind::Release => {
+                    let code = match key.code {
+                        KeyCode::Char(c) => KeyCode::Char(c.to_ascii_lowercase()),
+                        other => other,
+                    };
+                    if code == KeyCode::Char('q')
+                        || (code == KeyCode::Char('c')
+                            && key.modifiers.contains(KeyModifiers::CONTROL))
+                    {
+                        return Ok(());
+                    }
+                    if fits {
+                        let y = game.player.y;
+                        game.input(code);
+                        if game.player.y < y {
+                            next = Instant::now() + tick;
+                        }
+                        redraw = true;
+                    }
+                }
+                _ => (),
+            }
+        }
+        if Instant::now() >= next {
+            redraw |= fits && game.fall();
+            next = Instant::now() + tick;
         }
     }
-
-    disable_raw_mode()?;
-
-    Ok(())
 }

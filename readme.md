@@ -7,21 +7,26 @@ This is a CLI Game with the name T-Rust which can be interpreted in multiple way
 3 - **in the directory where you cloned the project, ```cd t-rust```**<br>
 4 - **```cargo run```**
 
-# Features
-T-Rust has multiple features including, but not limited to:**
-- **Main Menu**
-- **Pausing Functionality**
-- **Seed-Based Generated Terrain**
-- **Jump and Gravity Functionality**
-- **Lootable Treasure Chests**
+# How to play
+Use a true-color terminal at least 73 columns wide and 23 rows tall. Choose **1** for a random map or **3** to enter a numeric seed. Try seed `10` and see if you can open all three chests in two jumps.
+
+You’re the explorer in red. Jump before moving uphill, then let gravity bring you down. When `[E OPEN]` appears, you can loot a chest on your tile or one tile away, including diagonally. Each chest pays out once. Share the seed to challenge a friend on the same terrain with the same gold.
+
+## Expedition
+Clear **Moonrise**, **Aurora**, and **Dawn** on one seed. Each stage has three chests and three floating blue gems. Jump straight up beneath a gem or fly through it to collect 25 gold. Gems are optional on Moonrise. Aurora requires at least one and Dawn requires two. Pick up any extra gems before completing the stage.
+
+Press Enter after clearing a stage to bank its gold and continue. Retrying resets only the current stage, so you can try a better route without losing gold from earlier stages.
 
 # Keybinds
 > **A / Left Arrow** -> Move Backwards<br>
 > **D / Right Arrow** -> Move Forward<br>
 > **Space / Up Arrow** -> Jump<br>
-> **ESC / P** -> Pause<br>
+> **E** -> Open a nearby chest<br>
+> **ESC / P** -> Pause or resume<br>
+> **Enter** -> Advance after clearing a stage<br>
+> **R** -> Restart the current stage<br>
+> **N** -> Start a new expedition after clearing a stage<br>
+> **Q** -> Quit<br>
 
 # Extra Information
 First ever Rust project made by me and @Nullskulls, we used this project as an opportunity for us to learn Rust while also making a fun project which is the game we made in the CLI!<br>
-**P.S:**
-This game is unfinished and still has a lot of features we need to add and things we need to fix, so keep in mind that this is just the **FIRST** demo.

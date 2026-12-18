@@ -1,140 +1,123 @@
-use crate::generator::hash;
-use crate::player::Player;
+use crate::generator::{Block, CHESTS, HEIGHT, STAGES, WIDTH, WorldContent, hash};
+use std::io::{self, Write};
 
-pub const CHUNK_WIDTH: usize = 18;
-pub const CHUNK_HEIGHT: usize = 10;
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Block {
-    Air,
-    Cloud,
-    Grass,
-    Dirt,
-    Stone,
-    Wood,
-    TreeLeaf,
-    Chest,
-}
+type Rgb = (u8, u8, u8);
 
-pub type Rgb = (u8, u8, u8);
-
-pub type Texture = [[Rgb; 4]; 4];
-
-pub type Chunk = [[Block; CHUNK_WIDTH]; CHUNK_HEIGHT];
-
-pub type Position = (i32, i32);
-
-pub type TextureMap = std::collections::HashMap<Position, Texture>;
-
-const SKY: Rgb = (135, 206, 235);
-const CHEST: Rgb = (160, 100, 40);
-const CHEST_DARK: Rgb = (100, 60, 20);
-const GRASS: Rgb = (76, 175, 80);
-const GRASS_DARK: Rgb = (46, 125, 50);
-const DIRT: Rgb = (134, 96, 67);
-const DIRT_DARK: Rgb = (100, 60, 30);
-const STONE: Rgb = (128, 128, 128);
-const STONE_DARK: Rgb = (90, 90, 90);
-const WOOD: Rgb = (128, 100, 50);
-const WOOD_DARK: Rgb = (90, 70, 30);
-const LEAF: Rgb = (100, 150, 100);
-const LEAF_DARK: Rgb = (70, 100, 70);
-const CLOUD: Rgb = (200, 200, 200);
-const CLOUD_DARK: Rgb = (150, 150, 150);
-
-const LEAF_COLORS: [Rgb; 2] = [LEAF, LEAF_DARK];
-const WOOD_COLORS: [Rgb; 2] = [WOOD, WOOD_DARK];
-const STONE_COLORS: [Rgb; 2] = [STONE, STONE_DARK];
-const DIRT_COLORS: [Rgb; 2] = [DIRT, DIRT_DARK];
-const GRASS_COLORS: [Rgb; 4] = [GRASS, GRASS_DARK, DIRT_DARK, DIRT];
-const CLOUD_COLORS: [Rgb; 2] = [CLOUD, CLOUD_DARK];
-const CHEST_COLORS: [Rgb; 2] = [CHEST, CHEST_DARK];
-const SKY_COLORS: [Rgb; 1] = [SKY];
-
-fn get_texture(
-    block: Block,
-    texture_map: &mut TextureMap,
-    coords: &Position,
-    seed: &u64,
-) -> Texture {
-    match texture_map.get(coords) {
-        Some(texture) => return *texture,
-        None => (),
-    }
-
-    let mut texture = Texture::default();
-    let pallet: &'static [Rgb] = get_color_pallet(block);
-    for row in 0..4 {
-        for col in 0..4 {
-            if row == 0 && block == Block::Grass {
-                texture[row as usize][col as usize] = GRASS;
-                continue;
-            }
-            let texture_coords = (coords.0 * 4 + col, coords.1 * 4 + row);
-            let seeded_random: u64 = hash(&texture_coords, seed) % pallet.len() as u64;
-            texture[row as usize][col as usize] = pallet[seeded_random as usize];
+fn pixel(game: &WorldContent, x: usize, y: usize) -> Rgb {
+    let tile = (x / 4, y / 4);
+    let pos = (x % 4, y % 4);
+    let noise = hash(x, y, game.seed);
+    let h = y as u8;
+    let sky = match game.stage {
+        0 => (24 + h * 3, 26 + h * 2, 68 + h * 3),
+        1 => {
+            let wave = (x as u8 % 24).abs_diff(12);
+            let glow = 14u8.saturating_sub(h.abs_diff(6 + wave));
+            (13 + h, 30 + glow * 10, 70 + glow * 5)
+        }
+        _ => (89 + h * 4, 50 + h * 3, 114 + h),
+    };
+    if tile == (game.player.x, game.player.y) {
+        match pos {
+            (1..=2, 0) | (_, 2) => return (255, 78, 69),
+            (1..=2, 1) => return (255, 230, 169),
+            (1..=2, 3) => return (24, 17, 44),
+            _ => (),
         }
     }
-    texture_map.insert(*coords, texture);
-    texture
-}
-
-fn get_color_pallet(block: Block) -> &'static [Rgb] {
-    match block {
-        Block::Air => &SKY_COLORS,
-        Block::Cloud => &CLOUD_COLORS,
-        Block::Grass => &GRASS_COLORS,
-        Block::Dirt => &DIRT_COLORS,
-        Block::Stone => &STONE_COLORS,
-        Block::Wood => &WOOD_COLORS,
-        Block::TreeLeaf => &LEAF_COLORS,
-        Block::Chest => &CHEST_COLORS,
+    let shade = (noise % 3) as u8 * 8;
+    match game.state[tile.1][tile.0] {
+        Block::Air if game.stage == 2 && (x as i32 - 12).pow(2) + (y as i32 - 6).pow(2) <= 16 => {
+            (255, 211, 134)
+        }
+        Block::Air
+            if game.stage == 0
+                && (x as i32 - 60).pow(2) + (y as i32 - 4).pow(2) <= 10
+                && (x as i32 - 62).pow(2) + (y as i32 - 3).pow(2) > 8 =>
+        {
+            (255, 235, 166)
+        }
+        Block::Air if game.stage != 2 && noise.is_multiple_of(43) => (219, 200, 255),
+        Block::Air => sky,
+        Block::Gem => match pos {
+            (0 | 3, 0 | 3) => sky,
+            (1, 1) => (241, 255, 255),
+            (_, 3) | (3, _) => (23, 115, 244),
+            _ => (62, 241, 255),
+        },
+        Block::Chest(_) => match pos {
+            (_, 0) => sky,
+            (_, 1) | (1..=2, 2) => (255, 209, 58),
+            (_, 2) => (67, 32, 43),
+            _ => (208, 99, 25),
+        },
+        Block::Grass if pos.1 == 0 => (102, 239, 172),
+        Block::Grass if pos.1 == 1 || (pos.1 == 2 && shade == 0) => (29, 137 + shade, 122),
+        Block::Grass | Block::Dirt => (102 + shade, 53 + shade, 75 + shade),
+        Block::Stone => (36 + shade, 32 + shade, 58 + shade),
     }
 }
 
-pub fn display_view(
-    active_chunk: &Chunk,
-    player: &Player,
-    texture_map: &mut TextureMap,
-    seed: &u64,
-) {
-    print!("\x1b[H");
-    for (y, row) in active_chunk.iter().enumerate() {
-        let mut textures = [Texture::default(); CHUNK_WIDTH];
-        for i in 0..CHUNK_WIDTH {
-            textures[i] = get_texture(row[i], texture_map, &(i as i32, y as i32), seed);
-        }
-
-        for line in 0..4 {
-            for i in 0..CHUNK_WIDTH {
-                for (col, color) in textures[i][line].iter().enumerate() {
-                    if player.get_x() == i as i32
-                        && player.get_y() == y as i32
-                        && col == 1
-                        && (line == 2 || line == 3)
-                    {
-                        print!("\x1b[48;2;{};{};{}m██\x1b[0m", color.0, color.1, color.2);
-                    } else {
-                        print!("\x1b[38;2;{};{};{}m██\x1b[0m", color.0, color.1, color.2);
-                    }
-                }
-            }
-            println!();
-        }
+pub fn display_view(game: &WorldContent, fits: bool) -> io::Result<()> {
+    let mut out = io::BufWriter::new(io::stdout().lock());
+    if !fits {
+        write!(out, "\x1b[2J\x1b[HResize to 73 x 23 or larger. Q quits.")?;
+        return out.flush();
     }
-    if player.is_paused() {
-        print!("\x1b[H");
-
-        let sky = format!("\x1b[48;2;{};{};{}m", SKY.0, SKY.1, SKY.2);
-
-        print!("{}", sky);
-
-        println!("\n\n");
-        println!("██████████████████████████████");
-        println!("██                          ██");
-        println!("██          PAUSED          ██");
-        println!("██                          ██");
-        println!("██████████████████████████████");
-
-        print!("\x1b[0m");
+    let p = &game.player;
+    let title = format!(
+        "{}/{} {:8}  Chests {}/{}  Gems {}  Gold {:3}  Seed {}",
+        game.stage + 1,
+        STAGES.len(),
+        STAGES[game.stage],
+        p.opened,
+        CHESTS,
+        p.gems,
+        game.bank + p.gold,
+        game.seed
+    );
+    write!(out, "\x1b[H\x1b[0m{title:<72}\r\n")?;
+    for y in (0..HEIGHT * 4).step_by(2) {
+        for x in 0..WIDTH * 4 {
+            let (r, g, b) = pixel(game, x, y);
+            let (br, bg, bb) = pixel(game, x, y + 1);
+            write!(out, "\x1b[38;2;{r};{g};{b};48;2;{br};{bg};{bb}m▀")?;
+        }
+        write!(out, "\x1b[0m\r\n")?;
     }
+    let status = if game.won() && game.stage + 1 == STAGES.len() {
+        format!(
+            "EXPEDITION COMPLETE!  {} gold   R Retry stage   N New run   Q Quit",
+            game.bank + p.gold
+        )
+    } else if game.won() {
+        format!(
+            "CLEAR!  {} jumps   Enter Next stage   R Replay   N New run   Q Quit",
+            p.jumps
+        )
+    } else if game.paused {
+        "PAUSED    P Resume    R Restart    Q Quit".into()
+    } else {
+        let loot = if game.nearby_chest().is_some() {
+            "[E OPEN]"
+        } else {
+            " E Loot "
+        };
+        format!(
+            "A/D Move  Space Jump  {loot}  P Pause  R Retry  Q Quit  Jumps {}",
+            p.jumps
+        )
+    };
+    let hint = if game.won() || game.paused {
+        String::new()
+    } else if p.gems < game.stage {
+        format!(
+            "Open all chests  /  Blue gems needed: {}  /  Jump to collect",
+            game.stage - p.gems
+        )
+    } else {
+        "Open all chests  /  Jump into blue gems for 25 bonus gold each".into()
+    };
+    write!(out, "{status:^72}\r\n{hint:^72}\x1b[J")?;
+    out.flush()
 }
