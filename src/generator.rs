@@ -1,10 +1,11 @@
-use crate::player::Player;
+use crate::player::{Player, UNIT};
 
 pub const WIDTH: usize = 18;
 pub const HEIGHT: usize = 10;
-pub const CHESTS: usize = 3;
-pub const GEMS: usize = 3;
 pub const STAGES: [&str; 3] = ["Moonrise", "Aurora", "Dawn"];
+pub const SPAWN: i64 = (WIDTH / 2) as i64;
+// Half-width of the flat ground the houses stand on.
+pub const VILLAGE: i64 = 4;
 type Chunk = [[Block; WIDTH]; HEIGHT];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -13,51 +14,80 @@ pub enum Block {
     Grass,
     Dirt,
     Stone,
-    Chest(u64),
-    Gem,
+    Chest,
 }
 
 pub struct WorldContent {
     pub seed: u64,
     pub stage: usize,
-    pub bank: u64,
+    pub village: i64,
+    village_ground: usize,
+    pub has_key: bool,
+    pub unlocked: bool,
+    pub unlocked_at: u64,
+    pub dialogue: Option<[&'static str; 3]>,
     center: i64,
     chunks: [Chunk; 3],
     pub player: Player,
     pub paused: bool,
+    pub frame: u64,
+    pub leaf_group: i64,
 }
 
 impl WorldContent {
     pub fn new(seed: u64) -> Self {
-        Self::level(seed, 0, 0)
+        Self::level(seed, 0)
     }
 
-    pub fn level(seed: u64, stage: usize, bank: u64) -> Self {
+    pub fn level(seed: u64, stage: usize) -> Self {
         let map_seed = seed.wrapping_add(stage as u64);
         let chunks = [-1, 0, 1].map(|index| generate_chunk(map_seed, index));
         let spawn = WIDTH / 2;
+        let x = spawn as i64 * UNIT;
+        let y = (chunks[1]
+            .iter()
+            .position(|row| row[spawn] == Block::Grass)
+            .unwrap() as i64
+            - 1)
+            * UNIT;
         let player = Player {
-            x: spawn as i64,
-            y: chunks[1]
-                .iter()
-                .position(|row| row[spawn] == Block::Grass)
-                .unwrap()
-                - 1,
+            x,
+            y,
+            camera_x: x,
+            camera_y: y,
             ..Player::default()
         };
+        // One village per stage, on a seeded side, farther out each stage.
+        let side = if hash(stage, 1, seed).is_multiple_of(2) {
+            1
+        } else {
+            -1
+        };
+        let village = SPAWN + side * (14 + 8 * stage as i64 + (hash(stage, 0, seed) % 5) as i64);
+        let col = village.rem_euclid(WIDTH as i64) as usize;
+        let village_ground = generate_chunk(map_seed, village.div_euclid(WIDTH as i64))
+            .iter()
+            .position(|row| row[col] == Block::Grass)
+            .unwrap();
         Self {
             seed,
             stage,
-            bank,
+            village,
+            village_ground,
+            has_key: false,
+            unlocked: false,
+            unlocked_at: 0,
+            dialogue: None,
             center: 0,
             chunks,
             player,
             paused: false,
+            frame: 0,
+            leaf_group: 0,
         }
     }
 
-    pub fn walk(&mut self, x: i64) {
-        self.player.x = x;
+    pub fn follow(&mut self, x: i64) {
         let index = x.div_euclid(WIDTH as i64);
         let seed = self.seed.wrapping_add(self.stage as u64);
         if index < self.center {
@@ -73,7 +103,8 @@ impl WorldContent {
     pub fn block(&self, x: i64, y: usize) -> Block {
         let index = x.div_euclid(WIDTH as i64) - self.center + 1;
         let col = x.rem_euclid(WIDTH as i64) as usize;
-        self.visible(x, self.chunks[index as usize][y][col])
+        let chunk = &self.chunks[index as usize];
+        self.shape(x, std::array::from_fn(|row| chunk[row][col]))[y]
     }
 
     // Wide terminals can see beyond the three chunks kept for gameplay.
@@ -93,27 +124,51 @@ impl WorldContent {
             let first = x.rem_euclid(WIDTH as i64) as usize;
             let take = (WIDTH - first).min(count - columns.len());
             for offset in 0..take {
-                columns.push(std::array::from_fn(|y| {
-                    self.visible(x + offset as i64, chunk[y][first + offset])
-                }));
+                let column = std::array::from_fn(|y| chunk[y][first + offset]);
+                columns.push(self.shape(x + offset as i64, column));
             }
         }
         columns
     }
 
-    fn visible(&self, x: i64, block: Block) -> Block {
-        // One pickup per column. Only the six claimed coordinates survive eviction.
-        match block {
-            Block::Chest(_)
-                if self.player.opened.len() == CHESTS || self.player.opened.contains(&x) =>
-            {
-                Block::Air
+    fn side(&self) -> i64 {
+        (self.village - SPAWN).signum()
+    }
+
+    // The villager waits on the near side of the houses, the chest on the far side.
+    pub fn villager(&self) -> i64 {
+        self.village - 2 * self.side()
+    }
+
+    pub fn chest(&self) -> i64 {
+        self.village + 2 * self.side()
+    }
+
+    // Level the village, then ease back to the generated terrain one tile per column,
+    // so every slope stays climbable.
+    fn shape(&self, x: i64, mut column: [Block; HEIGHT]) -> [Block; HEIGHT] {
+        let slack = ((x - self.village).abs() - VILLAGE).max(0) as usize;
+        let ground = column.iter().position(|&b| b == Block::Grass).unwrap();
+        let level = ground.clamp(
+            self.village_ground.saturating_sub(slack),
+            self.village_ground + slack,
+        );
+        if level != ground {
+            let depth = column.iter().filter(|&&b| b == Block::Dirt).count();
+            for (y, block) in column.iter_mut().enumerate() {
+                *block = match y {
+                    _ if y < level => Block::Air,
+                    _ if y == level => Block::Grass,
+                    _ if y <= level + depth => Block::Dirt,
+                    _ => Block::Stone,
+                };
             }
-            Block::Gem if self.player.gems.len() == GEMS || self.player.gems.contains(&x) => {
-                Block::Air
-            }
-            tile => tile,
         }
+        // An opened chest is emptied and taken away.
+        if x == self.chest() && !self.unlocked {
+            column[level - 1] = Block::Chest;
+        }
+        column
     }
 }
 
@@ -132,14 +187,6 @@ fn generate_chunk(seed: u64, index: i64) -> Chunk {
         for (i, row) in state.iter_mut().skip(ground + 1).enumerate() {
             row[x] = if i < depth { Block::Dirt } else { Block::Stone };
         }
-        // One cache per stretch, away from the starting position.
-        let stretch = WIDTH / CHESTS;
-        if x % stretch == (hash(x / stretch, 0, map_seed) % 3) as usize {
-            state[ground - 1][x] = Block::Chest(10 + hash(x, 2, map_seed) % 41);
-        }
-        if x % (WIDTH / GEMS) == 4 {
-            state[ground - 3][x] = Block::Gem;
-        }
     }
     state
 }
@@ -157,7 +204,7 @@ pub fn hash(x: usize, y: usize, seed: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crossterm::event::KeyCode::{self, Char, Left, Right, Up};
+    use crossterm::event::KeyCode::{self, Left, Right};
 
     #[test]
     fn chunks_depend_on_seed_and_signed_index_not_visit_order() {
@@ -171,13 +218,14 @@ mod tests {
 
     fn travel(game: &mut WorldContent, direction: KeyCode, steps: usize) {
         for _ in 0..steps {
-            let before = game.player.x;
-            game.input(Up);
-            game.input(direction);
-            while game.fall() {}
-            let x = game.player.x;
+            let before = game.player.column();
+            game.jump_one_tile(if direction == Left { -1 } else { 1 });
+            let x = game.player.column();
             assert_eq!(x, before + if direction == Left { -1 } else { 1 });
-            assert_eq!(game.block(x, game.player.y + 1), Block::Grass);
+            assert_eq!(
+                game.block(x, (game.player.y / UNIT) as usize + 1),
+                Block::Grass
+            );
         }
     }
 
@@ -194,26 +242,40 @@ mod tests {
                 game.chunks,
                 [center - 1, center, center + 1].map(|i| generate_chunk(u64::MAX, i))
             );
-            assert_eq!(game.player.gems.len(), GEMS);
-            assert_eq!(game.player.gold, 75);
         }
         assert_eq!(game.chunks, initial);
     }
 
     #[test]
-    fn chest_across_negative_seam_stays_empty_after_eviction() {
-        let mut game = WorldContent::new(0);
-        travel(&mut game, Left, 10);
-        assert_eq!(game.player.x, -1);
-        assert_eq!(game.center, -1);
-        assert_eq!(game.block(-1, 6), Block::Grass);
-        assert!(matches!(game.block(0, 6), Block::Chest(_)));
-        game.input(Char('e'));
-        assert_eq!(game.player.opened, [0]);
-        travel(&mut game, Left, WIDTH * 3);
-        travel(&mut game, Right, WIDTH * 3);
-        assert_eq!(game.block(0, 6), Block::Air);
-        game.input(Char('e'));
-        assert_eq!(game.player.opened, [0]);
+    fn each_stage_has_one_flat_reachable_village_with_its_chest() {
+        for seed in (0..64).chain([u64::MAX]) {
+            for stage in 0..3 {
+                let game = WorldContent::level(seed, stage);
+                let columns = game.columns(-80, 180);
+                let ground: Vec<usize> = columns
+                    .iter()
+                    .map(|c| c.iter().position(|&b| b == Block::Grass).unwrap())
+                    .collect();
+                assert!(ground.windows(2).all(|w| w[0].abs_diff(w[1]) <= 1));
+                let v = (game.village + 80) as usize;
+                assert!(ground[v - 4..=v + 4].iter().all(|&g| g == ground[v]));
+                let distance = (game.village - SPAWN).abs();
+                assert!((14 + 8 * stage as i64..=18 + 8 * stage as i64).contains(&distance));
+                let chests: Vec<i64> = (0..180)
+                    .filter(|&i| columns[i].contains(&Block::Chest))
+                    .map(|i| i as i64 - 80)
+                    .collect();
+                assert_eq!(chests, [game.chest()]);
+                assert!(
+                    (game.villager() - SPAWN).abs() < distance
+                        && (game.chest() - SPAWN).abs() > distance
+                );
+                for x in -18..36 {
+                    for (y, &block) in columns[(x + 80) as usize].iter().enumerate() {
+                        assert_eq!(game.block(x, y), block);
+                    }
+                }
+            }
+        }
     }
 }

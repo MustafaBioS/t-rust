@@ -1,20 +1,102 @@
 use super::View;
-use crate::generator::{Block, hash};
+use crate::generator::{Block, WorldContent, hash};
 
 pub const TILE: usize = 8;
 pub type Rgb = (u8, u8, u8);
 type Sprite = [&'static [u8; TILE]; TILE];
 
-pub const PLAYER: &Sprite = &[
+// The explorer faces right: red cap with a brim, a yellow scarf at the neck, a blue tunic and dark boots.
+// Below the cap nothing extends past the body on the back side, so no pose sprouts a tail.
+const IDLE: &Sprite = &[
     b"..rrrr..",
-    b".rRrrdr.",
-    b".rdffff.",
-    b".ddfkfk.",
-    b"rrryyy..",
-    b"d.brrrf.",
-    b"..kbbk..",
-    b".kk..kk.",
+    b".rRrrrrr",
+    b"..ffkf..",
+    b"..ffff..",
+    b"..yyyy..",
+    b"..bbbbf.",
+    b"..b..b..",
+    b"..k..k..",
 ];
+const WALK: [&Sprite; 2] = [
+    &[
+        b"..rrrr..",
+        b".rRrrrrr",
+        b"..ffkf..",
+        b"..ffff..",
+        b"..yyyy..",
+        b"..bbbbf.",
+        b".bb..bb.",
+        b".k....k.",
+    ],
+    &[
+        b"..rrrr..",
+        b".rRrrrrr",
+        b"..ffkf..",
+        b"..ffff..",
+        b"..yyyy..",
+        b"..bbbb..",
+        b"...bb...",
+        b"...kk...",
+    ],
+];
+// Airborne poses differ from standing only in the legs.
+const JUMP: &Sprite = &[
+    b"..rrrr..",
+    b".rRrrrrr",
+    b"..ffkf..",
+    b"..ffff..",
+    b"..yyyy..",
+    b"..bbbbf.",
+    b"..bbbb..",
+    b"...kk...",
+];
+const FALL: &Sprite = &[
+    b"..rrrr..",
+    b".rRrrrrr",
+    b"..ffkf..",
+    b"..ffff..",
+    b"..yyyy..",
+    b"..bbbbf.",
+    b"..b..b..",
+    b".k....k.",
+];
+
+pub fn explorer(game: &WorldContent, x: usize, y: usize) -> Option<Rgb> {
+    let p = &game.player;
+    let pose = if p.vy < 0 {
+        JUMP
+    } else if p.vy > 0 {
+        FALL
+    } else if p.vx != 0 {
+        WALK[(game.frame / 8 % 2) as usize]
+    } else {
+        IDLE
+    };
+    sprite(pose, if p.facing_left { TILE - 1 - x } else { x }, y)
+}
+
+// A village elder in the explorer's style: green hood, white beard, brown robe, yellow belt.
+pub const VILLAGER: &Sprite = &[
+    b"..gggg..",
+    b".gGggggg",
+    b"..ffkf..",
+    b"..fWWf..",
+    b"..wwww..",
+    b"..wyywf.",
+    b"..wwww..",
+    b"..k..k..",
+];
+pub const KEY: &Sprite = &[
+    b"........",
+    b"........",
+    b".yy.....",
+    b"y.yyyyyy",
+    b".yy..y.y",
+    b"........",
+    b"........",
+    b"........",
+];
+
 pub const CHEST: &Sprite = &[
     b"........",
     b".kyyyyk.",
@@ -25,31 +107,20 @@ pub const CHEST: &Sprite = &[
     b"kywwwwyk",
     b"kkkkkkkk",
 ];
-pub const GEM: &Sprite = &[
-    b"...cc...",
-    b"..cWWa..",
-    b".cWWcaa.",
-    b"cWccaaab",
-    b"caaabbbb",
-    b".aabbbk.",
-    b"..abbk..",
-    b"...bk...",
-];
 
 pub fn sprite(sprite: &Sprite, x: usize, y: usize) -> Option<Rgb> {
     Some(match sprite[y][x] {
         b'.' => return None,
         b'r' => (241, 53, 65),
         b'R' => (255, 137, 92),
-        b'd' => (155, 26, 59),
         b'f' => (255, 216, 162),
         b'y' => (255, 204, 55),
         b'o' => (222, 110, 29),
         b'w' => (129, 54, 27),
         b'W' => (255, 255, 225),
-        b'c' => (98, 255, 255),
-        b'a' => (13, 194, 255),
-        b'b' => (35, 80, 193),
+        b'b' => (58, 110, 222),
+        b'g' => (62, 150, 88),
+        b'G' => (132, 212, 118),
         _ => (25, 16, 43),
     })
 }
@@ -115,7 +186,9 @@ impl View<'_> {
             }
         }
         if stage != 2 && hash(x, y, self.game.seed).is_multiple_of(107) {
-            return (229, 217, 255);
+            let phase = self.game.frame as f32 * 0.04 + (x + y) as f32;
+            let glow = (30.0 * (1.0 + phase.sin())) as u8;
+            return (169 + glow, 157 + glow, 195 + glow);
         }
         match stage {
             0 => (19 + h, 20 + h / 2, 60 + h),
@@ -125,6 +198,21 @@ impl View<'_> {
                 (11 + h / 3, 30 + light * 6, 65 + light * 3)
             }
             _ => (87 + h.saturating_mul(2).min(168), 53 + h, 125 + h / 3),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nothing_trails_behind_the_body_in_any_pose() {
+        for pose in [IDLE, WALK[0], WALK[1], JUMP, FALL] {
+            // Columns 0 and 1 are behind a right-facing explorer; only a striding leg may reach them.
+            for row in &pose[2..6] {
+                assert_eq!(&row[..2], b"..", "{}", String::from_utf8_lossy(&row[..]));
+            }
         }
     }
 }
