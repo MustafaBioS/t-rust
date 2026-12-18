@@ -73,8 +73,37 @@ impl WorldContent {
     pub fn block(&self, x: i64, y: usize) -> Block {
         let index = x.div_euclid(WIDTH as i64) - self.center + 1;
         let col = x.rem_euclid(WIDTH as i64) as usize;
+        self.visible(x, self.chunks[index as usize][y][col])
+    }
+
+    // Wide terminals can see beyond the three chunks kept for gameplay.
+    pub fn columns(&self, start: i64, count: usize) -> Vec<[Block; HEIGHT]> {
+        let mut columns = Vec::with_capacity(count);
+        while columns.len() < count {
+            let x = start + columns.len() as i64;
+            let index = x.div_euclid(WIDTH as i64);
+            let extra;
+            let chunk = match self.chunks.get((index - self.center + 1) as usize) {
+                Some(chunk) => chunk,
+                None => {
+                    extra = generate_chunk(self.seed.wrapping_add(self.stage as u64), index);
+                    &extra
+                }
+            };
+            let first = x.rem_euclid(WIDTH as i64) as usize;
+            let take = (WIDTH - first).min(count - columns.len());
+            for offset in 0..take {
+                columns.push(std::array::from_fn(|y| {
+                    self.visible(x + offset as i64, chunk[y][first + offset])
+                }));
+            }
+        }
+        columns
+    }
+
+    fn visible(&self, x: i64, block: Block) -> Block {
         // One pickup per column. Only the six claimed coordinates survive eviction.
-        match self.chunks[index as usize][y][col] {
+        match block {
             Block::Chest(_)
                 if self.player.opened.len() == CHESTS || self.player.opened.contains(&x) =>
             {

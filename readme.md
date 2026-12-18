@@ -8,7 +8,7 @@ This is a CLI Game with the name T-Rust which can be interpreted in multiple way
 4 - **```cargo run```**
 
 # How to play
-Use a true-color terminal at least 73 columns wide and 23 rows tall. Choose **1** for a random map or **3** to enter a numeric seed. Try seed `10` and see if you can open all three chests in two jumps.
+Use a true-color terminal at least 48 columns wide and 20 rows tall. Resize it while playing to see more terrain. At 144 × 43 you can see a full chunk at 8 × 8 pixels per tile. Choose **1** for a random map or **3** to enter a numeric seed. Try seed `10` and see if you can open all three chests in two jumps.
 
 You’re the explorer in red. Jump before moving uphill, then let gravity bring you down. When `[E OPEN]` appears, you can loot a chest on your tile or one tile away, including diagonally. Each chest pays out once. Share the seed to challenge a friend on the same terrain with the same gold.
 

@@ -37,9 +37,9 @@ fn main() -> io::Result<()> {
     let mut redraw = true;
     let mut size = terminal::size()?;
     loop {
-        let fits = size.0 >= 73 && size.1 >= 23;
+        let fits = draw::fits(size);
         if redraw {
-            draw::display_view(&game, fits)?;
+            draw::display_view(&game, size)?;
             redraw = false;
         }
         if event::poll(next.saturating_duration_since(Instant::now()))? {
