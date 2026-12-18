@@ -1,30 +1,28 @@
-use crate::generator::{Block, CHESTS, STAGES, WIDTH, WorldContent};
+use crate::generator::{Block, CHESTS, STAGES, WorldContent};
 use crossterm::event::KeyCode;
 
 #[derive(Default)]
 pub struct Player {
-    pub x: usize,
+    pub x: i64,
     pub y: usize,
     pub gold: u64,
-    pub gems: usize,
-    pub opened: usize,
+    pub gems: Vec<i64>,
+    pub opened: Vec<i64>,
     pub jumps: u64,
 }
 
 impl WorldContent {
     pub fn won(&self) -> bool {
-        self.player.opened == CHESTS && self.player.gems >= self.stage
+        self.player.opened.len() == CHESTS && self.player.gems.len() >= self.stage
     }
 
-    fn clear(&self, x: usize, y: usize) -> bool {
-        matches!(self.state[y][x], Block::Air | Block::Chest(_) | Block::Gem)
+    fn clear(&self, x: i64, y: usize) -> bool {
+        matches!(self.block(x, y), Block::Air | Block::Chest(_) | Block::Gem)
     }
 
     fn collect_gem(&mut self) {
-        let tile = &mut self.state[self.player.y][self.player.x];
-        if *tile == Block::Gem {
-            *tile = Block::Air;
-            self.player.gems += 1;
+        if self.block(self.player.x, self.player.y) == Block::Gem {
+            self.player.gems.push(self.player.x);
             self.player.gold += 25;
         }
     }
@@ -38,12 +36,12 @@ impl WorldContent {
         true
     }
 
-    pub fn nearby_chest(&self) -> Option<(usize, usize)> {
+    pub fn nearby_chest(&self) -> Option<(i64, u64)> {
         let Player { x, y, .. } = self.player;
         for row in y.saturating_sub(1)..=y + 1 {
-            for col in x.saturating_sub(1)..=(x + 1).min(WIDTH - 1) {
-                if matches!(self.state[row][col], Block::Chest(_)) {
-                    return Some((col, row));
+            for col in x - 1..=x + 1 {
+                if let Block::Chest(gold) = self.block(col, row) {
+                    return Some((col, gold));
                 }
             }
         }
@@ -61,23 +59,16 @@ impl WorldContent {
             _ if self.won() => (),
             KeyCode::Esc | KeyCode::Char('p') => self.paused = !self.paused,
             _ if self.paused => (),
-            KeyCode::Left | KeyCode::Char('a') if x > 0 && self.clear(x - 1, y) => {
-                self.player.x -= 1
-            }
-            KeyCode::Right | KeyCode::Char('d') if x + 1 < WIDTH && self.clear(x + 1, y) => {
-                self.player.x += 1
-            }
+            KeyCode::Left | KeyCode::Char('a') if self.clear(x - 1, y) => self.walk(x - 1),
+            KeyCode::Right | KeyCode::Char('d') if self.clear(x + 1, y) => self.walk(x + 1),
             KeyCode::Up | KeyCode::Char(' ') if !self.clear(x, y + 1) => {
                 self.player.y = y.saturating_sub(2);
                 self.player.jumps += 1;
             }
             KeyCode::Char('e') => {
-                if let Some((col, row)) = self.nearby_chest()
-                    && let Block::Chest(gold) = self.state[row][col]
-                {
+                if let Some((col, gold)) = self.nearby_chest() {
                     self.player.gold += gold;
-                    self.player.opened += 1;
-                    self.state[row][col] = Block::Air;
+                    self.player.opened.push(col);
                 }
             }
             _ => (),
@@ -113,43 +104,42 @@ mod tests {
     #[test]
     fn loot_only_once_and_restore_on_retry() {
         let mut game = WorldContent::new(10);
-        let original = game.state;
+        let original = game.block(7, 7);
         game.input(Char('e'));
         assert_eq!(game.player.gold, 0);
         game.input(Left);
         game.input(Char('e'));
         let gold = game.player.gold;
         assert!((10..=50).contains(&gold));
-        assert_eq!(game.state[7][7], Block::Air);
+        assert_eq!(game.block(7, 7), Block::Air);
         game.input(Char('e'));
         assert_eq!(game.player.gold, gold);
         game.input(Char('r'));
-        assert_eq!(game.state, original);
-        assert_eq!((game.player.gold, game.player.opened), (0, 0));
+        assert_eq!(game.block(7, 7), original);
+        assert_eq!((game.player.gold, game.player.opened.len()), (0, 0));
     }
 
     #[test]
     fn gem_pays_once_and_retry_keeps_only_banked_gold() {
         let mut game = WorldContent::level(9, 1, 91);
-        let original = game.state;
         game.input(Right);
-        assert_eq!(game.player.gems, 0);
+        assert!(game.player.gems.is_empty());
         for _ in 0..2 {
             game.input(Up);
             while game.fall() {}
-            assert_eq!((game.player.gems, game.player.gold), (1, 25));
+            assert_eq!((game.player.gems.len(), game.player.gold), (1, 25));
         }
         game.input(Char('r'));
         assert_eq!((game.stage, game.bank), (1, 91));
-        assert_eq!((game.player.gems, game.player.gold), (0, 0));
-        assert_eq!(game.state, original);
+        assert_eq!((game.player.gems.len(), game.player.gold), (0, 0));
+        assert_eq!(game.block(10, 5), Block::Gem);
     }
 
     #[test]
     fn last_gem_can_finish_dawn_after_all_chests() {
         let mut game = WorldContent::level(8, 2, 100);
-        game.player.opened = CHESTS;
-        game.player.gems = 1;
+        game.player.opened = vec![1, 7, 14];
+        game.player.gems = vec![4];
         assert!(!game.won());
         game.input(Right);
         game.input(Up);
@@ -170,26 +160,23 @@ mod tests {
                 game.input(Enter);
                 assert_eq!((game.stage, game.bank, game.seed), (stage, bank, seed));
                 assert_eq!(
-                    (game.player.gems, game.player.opened, game.player.gold),
+                    (
+                        game.player.gems.len(),
+                        game.player.opened.len(),
+                        game.player.gold
+                    ),
                     (0, 0, 0)
                 );
-                for key in [Left, Right] {
-                    for _ in 0..WIDTH {
-                        game.input(Up);
-                        game.input(key);
-                        while game.fall() {}
-                        game.input(Char('e'));
-                    }
+                let key = if seed % 2 == 0 { Left } else { Right };
+                for _ in 0..36 {
+                    game.input(Up);
+                    game.input(key);
+                    while game.fall() {}
+                    game.input(Char('e'));
                 }
                 assert!(game.won(), "seed {seed}, stage {stage}");
-                assert!(game.player.gems >= stage);
-                assert!(
-                    !game
-                        .state
-                        .iter()
-                        .flatten()
-                        .any(|b| matches!(b, Block::Chest(_)))
-                );
+                assert!(game.player.gems.len() >= stage);
+                assert_eq!(game.player.opened.len(), CHESTS);
                 bank += game.player.gold;
                 game.input(Enter);
             }

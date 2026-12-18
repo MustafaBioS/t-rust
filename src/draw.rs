@@ -1,12 +1,13 @@
-use crate::generator::{Block, CHESTS, HEIGHT, STAGES, WIDTH, WorldContent, hash};
+use crate::generator::{Block, CHESTS, GEMS, HEIGHT, STAGES, WIDTH, WorldContent, hash};
 use std::io::{self, Write};
 
 type Rgb = (u8, u8, u8);
 
 fn pixel(game: &WorldContent, x: usize, y: usize) -> Rgb {
-    let tile = (x / 4, y / 4);
+    let world_x = game.player.x + (x / 4) as i64 - (WIDTH / 2) as i64;
+    let tile = (world_x, y / 4);
     let pos = (x % 4, y % 4);
-    let noise = hash(x, y, game.seed);
+    let noise = hash((world_x as usize).wrapping_mul(4) + pos.0, y, game.seed);
     let h = y as u8;
     let sky = match game.stage {
         0 => (24 + h * 3, 26 + h * 2, 68 + h * 3),
@@ -26,7 +27,7 @@ fn pixel(game: &WorldContent, x: usize, y: usize) -> Rgb {
         }
     }
     let shade = (noise % 3) as u8 * 8;
-    match game.state[tile.1][tile.0] {
+    match game.block(tile.0, tile.1) {
         Block::Air if game.stage == 2 && (x as i32 - 12).pow(2) + (y as i32 - 6).pow(2) <= 16 => {
             (255, 211, 134)
         }
@@ -66,13 +67,14 @@ pub fn display_view(game: &WorldContent, fits: bool) -> io::Result<()> {
     }
     let p = &game.player;
     let title = format!(
-        "{}/{} {:8}  Chests {}/{}  Gems {}  Gold {:3}  Seed {}",
+        "{}/{} {:8}  Chests {}/{}  Gems {}/{}  Gold {:3}  Seed {}",
         game.stage + 1,
         STAGES.len(),
         STAGES[game.stage],
-        p.opened,
+        p.opened.len(),
         CHESTS,
-        p.gems,
+        p.gems.len(),
+        GEMS,
         game.bank + p.gold,
         game.seed
     );
@@ -110,13 +112,10 @@ pub fn display_view(game: &WorldContent, fits: bool) -> io::Result<()> {
     };
     let hint = if game.won() || game.paused {
         String::new()
-    } else if p.gems < game.stage {
-        format!(
-            "Open all chests  /  Blue gems needed: {}  /  Jump to collect",
-            game.stage - p.gems
-        )
     } else {
-        "Open all chests  /  Jump into blue gems for 25 bonus gold each".into()
+        let distance = p.x - (WIDTH / 2) as i64;
+        let needed = game.stage.saturating_sub(p.gems.len());
+        format!("X {distance:+}   /   Any 3 chests   /   Gems needed: {needed}   /   +25 per gem")
     };
     write!(out, "{status:^72}\r\n{hint:^72}\x1b[J")?;
     out.flush()

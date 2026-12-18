@@ -13,7 +13,9 @@ Use a true-color terminal at least 73 columns wide and 23 rows tall. Choose **1*
 You’re the explorer in red. Jump before moving uphill, then let gravity bring you down. When `[E OPEN]` appears, you can loot a chest on your tile or one tile away, including diagonally. Each chest pays out once. Share the seed to challenge a friend on the same terrain with the same gold.
 
 ## Expedition
-Clear **Moonrise**, **Aurora**, and **Dawn** on one seed. Each stage has three chests and three floating blue gems. Jump straight up beneath a gem or fly through it to collect 25 gold. Gems are optional on Moonrise. Aurora requires at least one and Dawn requires two. Pick up any extra gems before completing the stage.
+Explore as far left or right as you like in **Moonrise**, **Aurora**, and **Dawn**. The camera follows you. `X` shows your distance from the start, negative to the left and positive to the right. The seed fixes the terrain and loot in both directions, even when you backtrack.
+
+Open any three chests per stage. Jump into floating blue gems for 25 gold each. Gems are optional on Moonrise. Aurora requires at least one and Dawn requires two. Your pack holds three chests and three gems per stage. Once a category is full, its pickups disappear. Collect bonus gems before meeting both goals.
 
 Press Enter after clearing a stage to bank its gold and continue. Retrying resets only the current stage, so you can try a better route without losing gold from earlier stages.
 
